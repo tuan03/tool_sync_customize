@@ -21,7 +21,7 @@ SHOPIFY_CLIENT_ID="client-id-cua-app"
 SHOPIFY_CLIENT_SECRET="client-secret-cua-app"
 SHOPIFY_ACCESS_TOKEN="admin-api-access-token"
 SHOPIFY_API_VERSION="2026-04"
-CUSTOMIZER_ADMIN_SECRET="chuoi-bi-mat-dung-cho-trang-sync"
+CUSTOMIZER_PREVIEW_SECRET="chuoi-bi-mat-dung-cho-trang-sync"
 CUSTOMIZER_CRON_SECRET="chuoi-bi-mat-khac-dung-cho-cleanup"
 PORT="3000"
 
@@ -158,7 +158,7 @@ npm start
 
 Mở trình duyệt kiểm tra:
 
-http://localhost:3000/admin.html
+http://localhost:3000/
 
 Giữ terminal này chạy trong suốt quá trình test.
 
@@ -182,7 +182,7 @@ Copy URL này. Không đóng terminal cloudflared khi đang test.
 
 Mở shopify.app.toml và thay URL example.com bằng URL cloudflared:
 
-application_url = "https://xxxx.trycloudflare.com/admin.html"
+application_url = "https://xxxx.trycloudflare.com/"
 
 [app_proxy]
 url = "https://xxxx.trycloudflare.com/api/shopify/proxy"
@@ -297,12 +297,12 @@ Không dùng Product ID của sản phẩm "Customization Add-on". Đây chỉ l
 
 Mở trang admin qua URL cloudflared:
 
-https://xxxx.trycloudflare.com/admin.html
+https://xxxx.trycloudflare.com/
 
 Nhập:
 
 - Shopify Product ID: ID sản phẩm thật cần custom.
-- Admin secret: giá trị CUSTOMIZER_ADMIN_SECRET trong .env.shopify.
+- Preview secret: giá trị CUSTOMIZER_PREVIEW_SECRET trong .env.shopify.
 - Raw Amazon JSON: JSON gc:app-config vừa copy.
 - Price multiplier: hệ số chuyển phí Amazon sang đơn vị giá bạn muốn lưu trong Shopify.
 

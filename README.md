@@ -1,20 +1,26 @@
-# Amazon → Shopify Customizer
+# Shopify storefront customizer runtime
 
-Custom Shopify app that converts Amazon `gc:app-config` JSON into a product metafield and renders a theme-app-extension customizer.
+Runtime service for the Amazon and Etsy storefront customizers. Configuration normalization and product/metafield/variant synchronization live in `tool_shopify`; this project no longer exposes admin sync endpoints.
+
+## Runtime responsibilities
+
+- receive signed customer uploads and store them in Shopify Files;
+- render/read production previews from order line-item properties;
+- clean up expired order assets;
+- serve the theme app extension used for text, image, preview, cart and order payloads.
 
 ## Local setup
 
-1. Copy `.env.shopify.example` to `.env.shopify` and fill Shopify credentials plus two random secrets.
-2. Run `npm start`, then open `http://localhost:3000/admin.html`.
-3. Paste a Product ID and raw Amazon JSON, run **Convert**, then **Dry-run Sync** before applying.
-   If Amazon fees need currency conversion before they are written to Shopify, enter an explicit price multiplier.
-4. Link/deploy the Shopify app with Shopify CLI, add the **Amazon customizer** app block to the product template, and configure its upload endpoint/token.
+1. Copy `.env.shopify.example` to `.env.shopify` and fill the Shopify/runtime secrets.
+2. Run `npm start`.
+3. Open `http://localhost:3000/` for credential-free runtime health status.
+
+The legacy local demo is disabled by default. Set `CUSTOMIZER_DEV_HARNESS=1` before starting the server to expose `customizer.html`, `/api/custom-form`, `/api/amazon/product-info-link`, and `/api/asset`.
 
 ## Commands
 
-- `npm test`: converter and validation unit tests.
-- `npm run test:smoke`: existing browser regression suite (requires Playwright and the local server).
+- `npm test`: verify the public runtime surface and dev-harness gate.
+- `npm run test:smoke`: browser demo regression (requires Playwright and `CUSTOMIZER_DEV_HARNESS=1`).
+- `npm run test:etsy-smoke`: Etsy storefront/demo regression.
 - `npm run cleanup`: list customer assets older than 30 days.
 - `npm run cleanup:apply`: permanently delete those assets.
-
-The sync endpoint only writes when the request contains `apply: true`. Shopify JSON metafields are checked against the 128KB limit before every write. Each synced product now gets its own app-managed surcharge add-on product so fee variants do not overwrite other customized products.

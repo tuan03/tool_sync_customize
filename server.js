@@ -3,18 +3,8 @@ const http = require("http");
 const path = require("path");
 const { URL } = require("url");
 const crypto = require("crypto");
-const { normalizeAmazonConfig, byteSize, MAX_METAFIELD_BYTES, replaceAssetUrls } = require("./lib/amazon-config");
 const { ShopifyAdmin } = require("./lib/shopify-admin");
-const {
-  parseCustomizeVariantSource,
-  buildCustomizeVariantPlan,
-  productSetInput,
-  productFingerprint,
-  selectionKey,
-  combinations,
-} = require("./lib/customize-variants");
-const { configureProxy, proxyStatusWithLocation } = require("./lib/proxy");
-const { personalizationPlan } = require("./lib/etsy-personalization");
+const { configureProxy } = require("./lib/proxy");
 
 const PORT = Number(process.env.PORT || 3000);
 configureProxy();
@@ -49,10 +39,6 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
-function structuredLog(event, details = {}) {
-  console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...details }));
-}
-
 function jsonResponse(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
   res.writeHead(statusCode, {
@@ -77,354 +63,8 @@ function readRequestBody(req) {
   });
 }
 
-function safeFileName(url, prefix = "amzcustom-config") {
-  let extension = ".bin";
-  try {
-    const candidate = path.extname(new URL(url).pathname).toLowerCase();
-    if (/^\.(png|jpe?g|webp|gif|svg|woff2?|ttf|otf)$/.test(candidate)) extension = candidate;
-  } catch {}
-  return `${prefix}-${crypto.createHash("sha1").update(url).digest("hex").slice(0, 16)}${extension}`;
-}
-
-async function mapLimit(items, limit, worker) {
-  const output = new Array(items.length);
-  let cursor = 0;
-  async function run() {
-    while (cursor < items.length) {
-      const index = cursor++;
-      output[index] = await worker(items[index], index);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-  return output;
-}
-
 function shopifyFileUrl(file) {
   return file && ((file.image && file.image.url) || file.url) || "";
-}
-
-function externalConfigFilename(productId, config) {
-  const digest = crypto.createHash("sha1").update(JSON.stringify(config)).digest("hex").slice(0, 16);
-  const id = String(productId || "product").split("/").pop().replace(/[^A-Za-z0-9_-]/g, "") || "product";
-  return `amzcustom-config-${id}-${digest}.json`;
-}
-
-function compactCustomizerConfig(config, configUrl, fullBytes) {
-  return {
-    schemaVersion: config.schemaVersion,
-    externalConfig: true,
-    configUrl,
-    externalConfigBytes: fullBytes,
-    source: config.source,
-    pricing: config.pricing,
-    optionGroups: (config.optionGroups || []).map((group) => ({
-      id: group.id,
-      options: (group.options || []).map((option) => ({ id: option.id, cost: Number(option.cost || 0) })),
-    })),
-  };
-}
-
-async function ensureExternalConfigFile(admin, product, config, apply) {
-  const filename = externalConfigFilename(product.id, config);
-  if (!apply) return { dryRun: true, filename, url: null };
-  const existing = await admin.findFileByFilename(filename);
-  if (existing && existing.fileStatus === "READY") {
-    return { reused: true, filename, id: existing.id, url: shopifyFileUrl(existing) };
-  }
-  const file = await admin.uploadBuffer(Buffer.from(JSON.stringify(config), "utf8"), {
-    filename,
-    mimeType: "application/json",
-    alt: `Amazon customizer config for ${product.title}`,
-    contentType: "FILE",
-  }, true);
-  const url = shopifyFileUrl(file);
-  if (!url) throw new Error("Shopify did not return a URL for the external config file.");
-  return { filename, id: file.id, url };
-}
-
-async function syncConfigAssets(admin, config, apply) {
-  if (!apply) return { config, assets: config.assets.map((asset) => ({ source: asset.url, dryRun: true, filename: safeFileName(asset.url) })) };
-  const uploaded = await mapLimit(config.assets, 3, async (asset) => {
-    const contentType = asset.roles && asset.roles.includes("font") ? "FILE" : "IMAGE";
-    const ready = await admin.ensureFileFromUrl(asset.url, safeFileName(asset.url), "Amazon customizer config asset", true, contentType);
-    return { source: asset.url, id: ready.id, url: shopifyFileUrl(ready) };
-  });
-  const replacements = Object.fromEntries(uploaded.filter((item) => item.url).map((item) => [item.source, item.url]));
-  return { config: replaceAssetUrls(config, replacements), assets: uploaded };
-}
-
-async function handleShopifyConvert(req, res) {
-  try {
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    const config = normalizeAmazonConfig(body.config, body.sourceUrl || "");
-    const bytes = byteSize(config);
-    jsonResponse(res, 200, { ok: true, config, summary: { bytes, externalStorageRequired: bytes > MAX_METAFIELD_BYTES, asin: config.source.asin, controls: config.controlOrder.length, assets: config.assets.length, surchargeAmounts: config.pricing.amounts, warnings: config.warnings } });
-  } catch (error) {
-    jsonResponse(res, 400, { ok: false, error: error.message });
-  }
-}
-
-async function handleAdminStatus(req, res) {
-  jsonResponse(res, 200, {
-    ok: true,
-    proxy: await proxyStatusWithLocation(),
-    shop: process.env.SHOPIFY_SHOP || "",
-    apiVersion: process.env.SHOPIFY_API_VERSION || "2026-04",
-  });
-}
-
-async function handleShopifyAccessDiagnostics(req, res, requestUrl) {
-  try {
-    assertAdminAuthorized(req);
-    const admin = new ShopifyAdmin();
-    const diagnostics = await admin.accessDiagnostics(requestUrl.searchParams.get("order_id") || "");
-    jsonResponse(res, 200, { ok: true, diagnostics });
-  } catch (error) {
-    console.error("[ShopifyAdmin] Access diagnostics failed", {
-      shop: process.env.SHOPIFY_SHOP || "",
-      apiVersion: process.env.SHOPIFY_API_VERSION || "2026-04",
-      clientId: process.env.SHOPIFY_CLIENT_ID || "",
-      error: error.message,
-    });
-    jsonResponse(res, 400, { ok: false, error: error.message });
-  }
-}
-
-function assertAdminAuthorized(req) {
-  if (process.env.CUSTOMIZER_ADMIN_SECRET && req.headers.authorization !== `Bearer ${process.env.CUSTOMIZER_ADMIN_SECRET}`) {
-    throw new Error("Unauthorized admin request.");
-  }
-}
-
-async function performShopifySync(body = {}) {
-  const apply = body.apply === true;
-  const admin = new ShopifyAdmin();
-  let config = body.normalizedConfig || normalizeAmazonConfig(body.config, body.sourceUrl || "");
-  config = JSON.parse(JSON.stringify(config));
-  const hasFractionalAmounts = config.pricing.amounts.some((amount) => !Number.isInteger(Number(amount)));
-  const priceMultiplier = Number(body.priceMultiplier);
-  if (hasFractionalAmounts && (!Number.isFinite(priceMultiplier) || priceMultiplier <= 0)) {
-    throw new Error("Amazon surcharge contains decimal amounts. Enter an explicit price multiplier before Sync if your Shopify variant pricing needs conversion.");
-  }
-  if (Number.isFinite(priceMultiplier) && priceMultiplier > 0 && priceMultiplier !== 1) {
-    for (const group of config.optionGroups) for (const option of group.options) option.cost = Math.round(Number(option.cost || 0) * priceMultiplier);
-    config.pricing.amounts = [...new Set(config.optionGroups.flatMap((group) => group.options.map((option) => option.cost)).filter((amount) => amount > 0))].sort((a, b) => a - b);
-    config.pricing.sourceMultiplier = priceMultiplier;
-  }
-  const paidOptionGroups = config.optionGroups.filter((group) => (group.options || []).some((option) => Number(option.cost || 0) > 0));
-  const freeOptionGroups = config.optionGroups.filter((group) => !paidOptionGroups.includes(group));
-  const migratedPaidGroups = paidOptionGroups.map((group) => {
-    const options = [...(group.options || [])];
-    if (!group.required && !options.some((option) => Number(option.cost || 0) === 0)) {
-      options.unshift({ id: `${group.id}__none`, label: "None", cost: 0, overlayImage: null, thumbnailImage: null });
-    }
-    return { ...group, variantOptions: options };
-  });
-  const product = await admin.product(body.productId || "");
-  const definition = await admin.ensureCustomizerDefinition(apply);
-  const assetResult = await syncConfigAssets(admin, config, apply);
-  config = assetResult.config;
-  const variantMigration = await admin.syncPaidOptionsIntoProductVariants(product.id, migratedPaidGroups, apply);
-  config.optionGroups = freeOptionGroups;
-  config.controlOrder = (config.controlOrder || []).filter((entry) => entry.type !== "option" || !paidOptionGroups.some((group) => group.id === entry.id));
-  config.pricing.currencyCode = "USD";
-  config.pricing.mode = "product_variants";
-  config.pricing.paidOptionGroups = migratedPaidGroups.map((group) => ({
-    id: group.id,
-    label: group.label,
-    required: Boolean(group.required),
-    options: (group.variantOptions || []).map((option) => ({
-      id: option.id,
-      label: option.label,
-      cost: Number(option.cost || 0),
-    })),
-  }));
-  const bytes = byteSize(config);
-  let metafieldConfig = config;
-  let externalConfig = null;
-  if (bytes > MAX_METAFIELD_BYTES) {
-    const externalFile = await ensureExternalConfigFile(admin, product, config, apply);
-    metafieldConfig = compactCustomizerConfig(config, externalFile.url, bytes);
-    const metafieldBytes = byteSize(metafieldConfig);
-    if (metafieldBytes > MAX_METAFIELD_BYTES) throw new Error(`Compact customizer metafield is still too large (${metafieldBytes} bytes).`);
-    externalConfig = { enabled: true, file: externalFile, metafieldBytes };
-  }
-  const metafield = await admin.setCustomizer(product.id, metafieldConfig, apply);
-  return {
-    ok: true,
-    apply,
-    product: { id: product.id, title: product.title },
-    definition,
-    assets: assetResult.assets,
-    metafield,
-    bytes,
-    externalConfig,
-    pricing: {
-      currency: "USD",
-      mode: "product_variants",
-      paidOptionGroups: config.pricing.paidOptionGroups,
-      variantMigration,
-    }
-  };
-}
-
-async function handleShopifySync(req, res) {
-  try {
-    assertAdminAuthorized(req);
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    const result = await performShopifySync(body);
-    jsonResponse(res, 200, result);
-  } catch (error) {
-    jsonResponse(res, 400, { ok: false, error: error.message });
-  }
-}
-
-async function handleShopifySyncApi(req, res) {
-  try {
-    assertAdminAuthorized(req);
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    if (!body.productId) throw new Error("Missing productId.");
-    if (!body.rawAmazonJson && !body.config && !body.normalizedConfig) throw new Error("Missing rawAmazonJson.");
-    const result = await performShopifySync({
-      productId: body.productId,
-      config: body.rawAmazonJson || body.config,
-      normalizedConfig: body.normalizedConfig,
-      sourceUrl: body.sourceUrl || "",
-      priceMultiplier: body.priceMultiplier,
-      apply: true,
-    });
-    jsonResponse(res, 200, {
-      ok: true,
-      message: `Sync successful for product ${result.product.title}.`,
-      result,
-    });
-  } catch (error) {
-    jsonResponse(res, 400, {
-      ok: false,
-      message: "Sync failed.",
-      error: error.message,
-    });
-  }
-}
-
-async function personalizationPreview(body, apply = false) {
-  if (String(body.sourcePlatform || "etsy").toLowerCase() !== "etsy") throw new Error("This personalization endpoint currently accepts Etsy source data only.");
-  const plan = personalizationPlan(body.personalization, {
-    listingId: body.listingId || body.personalization?.listingId || "",
-    sourceUrl: body.sourceUrl || "",
-    profileSlug: body.profileSlug || "",
-  });
-  if (!plan.ok || !plan.config) return { ok: false, plan };
-  if (!body.productId) return { ok: true, exact: false, plan };
-  const admin = new ShopifyAdmin();
-  const product = await admin.product(body.productId);
-  const addon = await admin.ensurePersonalizationAddon(product.id, plan.config.pricing.amounts, plan.config.pricing.currencyCode, apply);
-  const config = JSON.parse(JSON.stringify(plan.config));
-  config.pricing.addonProduct = addon.marker || null;
-  const definitions = await admin.ensurePersonalizerDefinitions(apply);
-  const metafield = await admin.setProductPersonalizer(product.id, config, addon.marker, apply);
-  return {
-    ok: true,
-    exact: true,
-    plan: { ...plan, config },
-    product: { id: product.id, title: product.title },
-    addon,
-    definitions,
-    metafield,
-  };
-}
-
-async function handlePersonalizationPreview(req, res) {
-  try {
-    assertAdminAuthorized(req);
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    const result = await personalizationPreview(body, false);
-    structuredLog("shopify_personalization_preview", {
-      ok: result.ok,
-      productId: body.productId || null,
-      sourcePlatform: body.sourcePlatform || "etsy",
-      profileSlug: body.profileSlug || "",
-      questionCount: result.plan?.summary?.questionCount || 0,
-      surchargeCount: result.plan?.summary?.surchargeAmounts?.length || 0,
-      blockerCount: result.plan?.blockers?.length || 0,
-    });
-    jsonResponse(res, result.ok ? 200 : 400, result);
-  } catch (error) {
-    structuredLog("shopify_personalization_preview", { ok: false, error: error.message });
-    jsonResponse(res, 400, { ok: false, message: "Personalization preview failed.", error: error.message });
-  }
-}
-
-async function handlePersonalizationSyncApi(req, res) {
-  try {
-    assertAdminAuthorized(req);
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    if (!body.productId) throw new Error("Missing productId.");
-    const preview = personalizationPlan(body.personalization, {
-      listingId: body.listingId || body.personalization?.listingId || "",
-      sourceUrl: body.sourceUrl || "",
-      profileSlug: body.profileSlug || "",
-    });
-    if (!preview.ok || !preview.config) return jsonResponse(res, 400, { ok: false, message: "Personalization plan is blocked.", plan: preview });
-    if (body.expectedSourceFingerprint && body.expectedSourceFingerprint !== preview.config.source.fingerprint) {
-      return jsonResponse(res, 409, { ok: false, conflict: true, message: "Etsy personalization changed after preview. Preview again before sync." });
-    }
-    structuredLog("shopify_personalization_sync_request", {
-      productId: body.productId,
-      listingId: preview.config.source.listingId,
-      profileSlug: body.profileSlug || "",
-      questionCount: preview.summary.questionCount,
-      surchargeCount: preview.summary.surchargeAmounts.length,
-    });
-    const result = await personalizationPreview(body, true);
-    const verified = await new ShopifyAdmin().product(body.productId);
-    let savedConfig = null;
-    try { savedConfig = JSON.parse(verified.personalizer?.value || "null"); } catch {}
-    if (!savedConfig || savedConfig.source?.fingerprint !== preview.config.source.fingerprint) {
-      throw new Error("Shopify personalization metafield verification failed after sync.");
-    }
-    const response = {
-      ...result,
-      verified: true,
-      sourceFingerprint: preview.config.source.fingerprint,
-      message: `Synced ${preview.summary.questionCount} Etsy personalization question(s) for ${result.product.title}.`,
-    };
-    structuredLog("shopify_personalization_sync_response", {
-      ok: true,
-      productId: result.product.id,
-      questionCount: preview.summary.questionCount,
-      addonAction: result.addon?.action || "none",
-      changed: result.metafield?.changed !== false,
-    });
-    jsonResponse(res, 200, response);
-  } catch (error) {
-    structuredLog("shopify_personalization_sync_response", { ok: false, error: error.message });
-    jsonResponse(res, 400, { ok: false, message: "Personalization sync failed.", error: error.message });
-  }
-}
-
-async function handlePersonalizationStatus(req, res, requestUrl) {
-  try {
-    assertAdminAuthorized(req);
-    const productId = requestUrl.searchParams.get("productId") || "";
-    if (!productId) throw new Error("Missing productId.");
-    const product = await new ShopifyAdmin().product(productId);
-    let config = null;
-    let addon = null;
-    try { config = JSON.parse(product.personalizer?.value || "null"); } catch {}
-    try { addon = JSON.parse(product.personalizerAddon?.value || "null"); } catch {}
-    jsonResponse(res, 200, {
-      ok: true,
-      found: Boolean(config),
-      product: { id: product.id, title: product.title },
-      sourceFingerprint: config?.source?.fingerprint || null,
-      questionCount: config?.questions?.length || 0,
-      addon,
-      updatedAt: product.personalizer?.updatedAt || null,
-    });
-  } catch (error) {
-    jsonResponse(res, 400, { ok: false, found: false, error: error.message });
-  }
 }
 
 function parseDataUrl(value) {
@@ -448,7 +88,7 @@ function storefrontAuthorized(req, requestUrl) {
 function previewAuthorized(req, requestUrl) {
   const hasOrderId = String(requestUrl.searchParams.get("order_id") || "").trim().length > 0;
   if (!hasOrderId && storefrontAuthorized(req, requestUrl)) return true;
-  const secret = process.env.CUSTOMIZER_PREVIEW_SECRET || process.env.CUSTOMIZER_ADMIN_SECRET || "";
+  const secret = process.env.CUSTOMIZER_PREVIEW_SECRET || "";
   if (!secret) return false;
   return req.headers.authorization === `Bearer ${secret}`;
 }
@@ -519,128 +159,6 @@ async function handleShopifyUpload(req, res, requestUrl) {
       stack: error.stack,
     });
     jsonResponse(res, 400, { ok: false, error: error.message });
-  }
-}
-
-function customizeVariantRequestSource(body) {
-  const rawAmazonJson = body.rawAmazonJson || body.config;
-  if (!rawAmazonJson) throw new Error("Missing rawAmazonJson.");
-  return parseCustomizeVariantSource(rawAmazonJson, {
-    selection: Array.isArray(body.selection) ? body.selection : [],
-    selectionRules: Array.isArray(body.selectionRules) ? body.selectionRules : [],
-    priceMultiplier: body.priceMultiplier == null || body.priceMultiplier === "" ? 1 : body.priceMultiplier,
-  });
-}
-
-async function customizeVariantPreview(body) {
-  const source = customizeVariantRequestSource(body);
-  const parsed = {
-    source: source.source,
-    sourceFingerprint: source.sourceFingerprint,
-    groups: source.groups,
-    selectedGroups: source.selectedGroups,
-    defaultSelection: source.defaultSelection,
-    skipped: source.skipped,
-    unsupportedControls: source.unsupportedControls,
-    customizeCombinationCount: source.selectedGroups.length ? combinations(source.selectedGroups).length : 0,
-  };
-  if (!body.productId) return { ok: true, exact: false, parsed };
-  const admin = new ShopifyAdmin();
-  const product = await admin.productCustomizeVariantState(body.productId);
-  const plan = buildCustomizeVariantPlan(product, source, { profileSlug: body.profileSlug });
-  return { ok: plan.ok, exact: true, parsed, plan };
-}
-
-async function handleCustomizeVariantPreview(req, res) {
-  try {
-    assertAdminAuthorized(req);
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    const result = await customizeVariantPreview(body);
-    structuredLog("shopify_customize_variants_preview", {
-      ok: result.ok,
-      exact: result.exact,
-      productId: body.productId || null,
-      profileSlug: body.profileSlug || "",
-      groupCount: result.parsed.groups.length,
-      selectedGroupCount: result.parsed.selectedGroups.length,
-      targetVariantCount: result.plan && result.plan.summary.targetVariantCount || null,
-      blockerCount: result.plan && result.plan.blockers.length || 0,
-    });
-    jsonResponse(res, result.ok ? 200 : 400, result);
-  } catch (error) {
-    structuredLog("shopify_customize_variants_preview", { ok: false, error: error.message });
-    jsonResponse(res, 400, { ok: false, message: "Customize variant preview failed.", error: error.message });
-  }
-}
-
-async function handleCustomizeVariantSyncApi(req, res) {
-  try {
-    assertAdminAuthorized(req);
-    const body = JSON.parse(await readRequestBody(req) || "{}");
-    if (!body.productId) throw new Error("Missing productId.");
-    const source = customizeVariantRequestSource(body);
-    if (body.expectedSourceFingerprint && body.expectedSourceFingerprint !== source.sourceFingerprint) {
-      return jsonResponse(res, 409, { ok: false, conflict: true, message: "Amazon customize JSON changed after preview. Preview again before sync." });
-    }
-    const admin = new ShopifyAdmin();
-    const product = await admin.productCustomizeVariantState(body.productId);
-    const currentFingerprint = productFingerprint(product);
-    if (body.expectedProductFingerprint && body.expectedProductFingerprint !== currentFingerprint) {
-      return jsonResponse(res, 409, { ok: false, conflict: true, message: "Shopify product variants changed after preview. Reload and preview again before sync." });
-    }
-    const plan = buildCustomizeVariantPlan(product, source, { profileSlug: body.profileSlug });
-    if (!plan.ok) {
-      return jsonResponse(res, 400, { ok: false, message: "Customize variant plan is blocked.", blockers: plan.blockers, plan });
-    }
-    structuredLog("shopify_customize_variants_sync_request", {
-      productId: product.id,
-      profileSlug: body.profileSlug || "",
-      selectedGroupCount: plan.selectedGroups.length,
-      targetVariantCount: plan.summary.targetVariantCount,
-      createdCount: plan.summary.createdCount,
-      updatedCount: plan.summary.updatedCount,
-      deletedCount: plan.summary.deletedCount,
-    });
-    const synchronous = plan.summary.targetVariantCount <= 100;
-    const syncResult = await admin.syncCustomizeVariantProduct(product.id, productSetInput(plan), synchronous);
-    let updated = await admin.productCustomizeVariantState(product.id);
-    const updatedByKey = new Map(updated.variants.map((variant) => [selectionKey(variant.selectedOptions), variant]));
-    const variantMedia = [];
-    for (const target of plan.variants) {
-      if (!target.desiredMediaIds || !target.desiredMediaIds.length) continue;
-      const key = selectionKey(target.optionValues.map((item) => ({ name: item.optionName, value: item.name })));
-      const variant = updatedByKey.get(key);
-      if (!variant) continue;
-      const existing = new Set(variant.mediaIds || []);
-      const missing = target.desiredMediaIds.filter((id) => !existing.has(id));
-      if (missing.length) variantMedia.push({ variantId: variant.id, mediaIds: missing });
-    }
-    const media = await admin.appendVariantMedia(product.id, variantMedia);
-    const marker = await admin.setCustomizeVariantMarker(product.id, plan.marker);
-    updated = await admin.productCustomizeVariantState(product.id);
-    const result = {
-      ok: true,
-      message: `Synced ${updated.variants.length} native customize variant(s) for ${updated.title}.`,
-      product: { id: updated.id, title: updated.title },
-      summary: { ...plan.summary, finalVariantCount: updated.variants.length },
-      selectedGroups: plan.selectedGroups,
-      sourceFingerprint: source.sourceFingerprint,
-      productFingerprint: productFingerprint(updated),
-      operation: syncResult.operation,
-      marker,
-      media,
-    };
-    structuredLog("shopify_customize_variants_sync_response", {
-      ok: true,
-      productId: updated.id,
-      finalVariantCount: updated.variants.length,
-      operationId: syncResult.operation && syncResult.operation.id || null,
-      mediaAppendCount: media.count || 0,
-    });
-    jsonResponse(res, 200, result);
-  } catch (error) {
-    structuredLog("shopify_customize_variants_sync_response", { ok: false, error: error.message });
-    jsonResponse(res, 400, { ok: false, message: "Customize variant sync failed.", error: error.message, userErrors: error.userErrors || [] });
   }
 }
 
@@ -2406,108 +1924,74 @@ function serveStatic(res, requestUrl) {
   });
 }
 
-const server = http.createServer((req, res) => {
-  const requestUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+function createRuntimeServer({ devHarness = process.env.CUSTOMIZER_DEV_HARNESS === "1" } = {}) {
+  return http.createServer((req, res) => {
+    const requestUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/custom-form") {
-    handleCustomForm(req, res);
-    return;
-  }
+    if (req.method === "GET" && requestUrl.pathname === "/") {
+      jsonResponse(res, 200, {
+        ok: true,
+        mode: "storefront-runtime",
+        devHarness,
+        capabilities: ["upload", "production-preview", "cleanup"],
+      });
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/amazon/product-info-link") {
-    handleAmazonProductInfoLink(req, res);
-    return;
-  }
+    if (devHarness && req.method === "POST" && requestUrl.pathname === "/api/custom-form") {
+      handleCustomForm(req, res);
+      return;
+    }
 
-  if (req.method === "GET" && requestUrl.pathname === "/api/admin/status") {
-    handleAdminStatus(req, res).catch((error) => jsonResponse(res, 500, { ok: false, error: error.message }));
-    return;
-  }
+    if (devHarness && req.method === "POST" && requestUrl.pathname === "/api/amazon/product-info-link") {
+      handleAmazonProductInfoLink(req, res);
+      return;
+    }
 
-  if (req.method === "GET" && requestUrl.pathname === "/api/admin/shopify-access-diagnostics") {
-    handleShopifyAccessDiagnostics(req, res, requestUrl).catch((error) => jsonResponse(res, 500, { ok: false, error: error.message }));
-    return;
-  }
+    if (req.method === "POST" && (requestUrl.pathname === "/api/shopify/upload" || requestUrl.pathname === "/api/shopify/proxy/upload")) {
+      handleShopifyUpload(req, res, requestUrl);
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/convert") {
-    handleShopifyConvert(req, res);
-    return;
-  }
+    if (req.method === "GET" && (requestUrl.pathname === "/api/shopify/proxy/production-preview" || requestUrl.pathname === "/production-preview")) {
+      handleProductionPreview(req, res, requestUrl);
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/sync") {
-    handleShopifySync(req, res);
-    return;
-  }
+    if (req.method === "GET" && (requestUrl.pathname === "/api/shopify/proxy/production-preview-data" || requestUrl.pathname === "/production-preview-data")) {
+      handleProductionPreviewData(req, res, requestUrl);
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/sync-api") {
-    handleShopifySyncApi(req, res);
-    return;
-  }
+    if (req.method === "POST" && requestUrl.pathname === "/api/shopify/cleanup") {
+      handleShopifyCleanup(req, res);
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/personalization/preview") {
-    handlePersonalizationPreview(req, res);
-    return;
-  }
+    if (devHarness && req.method === "GET" && requestUrl.pathname === "/api/asset") {
+      handleAssetProxy(req, res, requestUrl);
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/personalization/sync-api") {
-    handlePersonalizationSyncApi(req, res);
-    return;
-  }
+    if (req.method === "GET" && requestUrl.pathname === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
 
-  if (req.method === "GET" && requestUrl.pathname === "/api/shopify/personalization/status") {
-    handlePersonalizationStatus(req, res, requestUrl);
-    return;
-  }
+    if (devHarness && req.method === "GET") {
+      serveStatic(res, requestUrl);
+      return;
+    }
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/customize-variants/preview") {
-    handleCustomizeVariantPreview(req, res);
-    return;
-  }
+    jsonResponse(res, 404, { error: "Not found" });
+  });
+}
 
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/customize-variants/sync-api") {
-    handleCustomizeVariantSyncApi(req, res);
-    return;
-  }
+if (require.main === module) {
+  createRuntimeServer().listen(PORT, () => {
+    console.log(`Customizer runtime running at http://localhost:${PORT}`);
+  });
+}
 
-  if (req.method === "POST" && (requestUrl.pathname === "/api/shopify/upload" || requestUrl.pathname === "/api/shopify/proxy/upload")) {
-    handleShopifyUpload(req, res, requestUrl);
-    return;
-  }
-
-  if (req.method === "GET" && (requestUrl.pathname === "/api/shopify/proxy/production-preview" || requestUrl.pathname === "/production-preview")) {
-    handleProductionPreview(req, res, requestUrl);
-    return;
-  }
-
-  if (req.method === "GET" && (requestUrl.pathname === "/api/shopify/proxy/production-preview-data" || requestUrl.pathname === "/production-preview-data")) {
-    handleProductionPreviewData(req, res, requestUrl);
-    return;
-  }
-
-  if (req.method === "POST" && requestUrl.pathname === "/api/shopify/cleanup") {
-    handleShopifyCleanup(req, res);
-    return;
-  }
-
-  if (req.method === "GET" && requestUrl.pathname === "/api/asset") {
-    handleAssetProxy(req, res, requestUrl);
-    return;
-  }
-
-  if (req.method === "GET" && requestUrl.pathname === "/favicon.ico") {
-    res.writeHead(204);
-    res.end();
-    return;
-  }
-
-  if (req.method === "GET") {
-    serveStatic(res, requestUrl);
-    return;
-  }
-
-  jsonResponse(res, 405, { error: "Method not allowed" });
-});
-
-server.listen(PORT, () => {
-  console.log(`Customizer server running at http://localhost:${PORT}`);
-});
+module.exports = { createRuntimeServer };

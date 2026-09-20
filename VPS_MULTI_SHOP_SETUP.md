@@ -110,7 +110,7 @@ SHOPIFY_CLIENT_SECRET="..."
 SHOPIFY_ACCESS_TOKEN="..."
 SHOPIFY_API_VERSION="2026-04"
 
-CUSTOMIZER_ADMIN_SECRET="chuoi-bi-mat-admin-cua-shop-nay"
+CUSTOMIZER_PREVIEW_SECRET="chuoi-bi-mat-admin-cua-shop-nay"
 CUSTOMIZER_UPLOAD_SECRET="chuoi-bi-mat-upload-cua-shop-nay"
 CUSTOMIZER_CRON_SECRET="chuoi-bi-mat-cleanup-cua-shop-nay"
 
@@ -141,7 +141,7 @@ pm2 logs customizer-leatherbag
 Test local tren VPS:
 
 ```bash
-curl -I http://127.0.0.1:3000/admin.html
+curl -I http://127.0.0.1:3000/
 ```
 
 ### 4. Tao Nginx config cho shop
@@ -188,13 +188,13 @@ sudo certbot --nginx -d leatherbag.160.25.81.57.sslip.io
 Test public:
 
 ```bash
-curl -I https://leatherbag.160.25.81.57.sslip.io/admin.html
+curl -I https://leatherbag.160.25.81.57.sslip.io/
 ```
 
 Mo tren trinh duyet:
 
 ```txt
-https://leatherbag.160.25.81.57.sslip.io/admin.html
+https://leatherbag.160.25.81.57.sslip.io/
 ```
 
 ### 6. Sua `shopify.app.toml` cua shop
@@ -208,7 +208,7 @@ nano /var/www/customizer-leatherbag/shopify.app.toml
 Sua:
 
 ```toml
-application_url = "https://leatherbag.160.25.81.57.sslip.io/admin.html"
+application_url = "https://leatherbag.160.25.81.57.sslip.io/"
 
 [app_proxy]
 url = "https://leatherbag.160.25.81.57.sslip.io/api/shopify/proxy"
@@ -281,7 +281,7 @@ SHOPIFY_CLIENT_SECRET="..."
 SHOPIFY_ACCESS_TOKEN="..."
 SHOPIFY_API_VERSION="2026-04"
 
-CUSTOMIZER_ADMIN_SECRET="..."
+CUSTOMIZER_PREVIEW_SECRET="..."
 CUSTOMIZER_UPLOAD_SECRET="..."
 CUSTOMIZER_CRON_SECRET="..."
 
@@ -332,7 +332,7 @@ sudo certbot --nginx -d mugshop.160.25.81.57.sslip.io
 Shopify config:
 
 ```toml
-application_url = "https://mugshop.160.25.81.57.sslip.io/admin.html"
+application_url = "https://mugshop.160.25.81.57.sslip.io/"
 
 [app_proxy]
 url = "https://mugshop.160.25.81.57.sslip.io/api/shopify/proxy"
@@ -397,7 +397,7 @@ Neu port da co process dung, doi port trong `.env.shopify` va Nginx config.
 5. HTTPS da cap bang Certbot.
 6. `shopify.app.toml` da tro ve public URL cua shop do.
 7. Da `shopify app deploy --allow-updates`.
-8. Mo duoc `/admin.html`.
+8. Mo duoc `/`.
 9. Convert/Dry-run/Sync thanh cong.
 10. Product customizer upload duoc anh.
 11. Add customized item thanh cong.

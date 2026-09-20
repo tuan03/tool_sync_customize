@@ -24,7 +24,9 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import secrets
+import ssl
 import sys
 import time
 import urllib.error
@@ -51,6 +53,7 @@ DEFAULT_SCOPES = ",".join([
 ])
 
 CURRENT_CONFIG: Dict[str, str] = {}
+_SSL_CONTEXT: Optional[ssl.SSLContext] = None
 
 
 class ToolError(Exception):
@@ -115,8 +118,9 @@ def normalize_shop(shop: str) -> str:
         raise ToolError("Missing SHOPIFY_SHOP. Example: my-dev-store.myshopify.com")
     if "." not in shop:
         shop = f"{shop}.myshopify.com"
-    if not shop.endswith(".myshopify.com"):
-        raise ToolError("SHOPIFY_SHOP must be a *.myshopify.com domain for Admin API OAuth/API calls.")
+    shop = shop.lower()
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com", shop):
+        raise ToolError("SHOPIFY_SHOP must be a valid *.myshopify.com domain for Admin API OAuth/API calls.")
     return shop
 
 
@@ -161,11 +165,46 @@ def proxy_url() -> str:
     return urllib.parse.urlunsplit(parsed)
 
 
+def _certifi_ca_file() -> str | None:
+    try:
+        import certifi
+    except ImportError:
+        return None
+    return str(certifi.where() or "") or None
+
+
+def shopify_ssl_context() -> ssl.SSLContext:
+    """Return a verified SSL context augmented with Windows trusted roots."""
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is not None:
+        return _SSL_CONTEXT
+
+    ca_file = _certifi_ca_file()
+    context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+    if os.name == "nt" and hasattr(ssl, "enum_certificates"):
+        try:
+            for certificate, encoding, trust in ssl.enum_certificates("ROOT"):
+                if encoding != "x509_asn" or trust is False:
+                    continue
+                try:
+                    context.load_verify_locations(cadata=certificate)
+                except ssl.SSLError:
+                    continue
+        except OSError:
+            pass
+    _SSL_CONTEXT = context
+    return context
+
+
 def open_url(req: urllib.request.Request, timeout: int):
+    context = shopify_ssl_context()
     if not proxy_enabled():
-        return urllib.request.urlopen(req, timeout=timeout)
+        return urllib.request.urlopen(req, timeout=timeout, context=context)
     uri = proxy_url()
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": uri, "https": uri}))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": uri, "https": uri}),
+        urllib.request.HTTPSHandler(context=context),
+    )
     return opener.open(req, timeout=timeout)
 
 

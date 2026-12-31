@@ -7,7 +7,11 @@ const { chromium } = require("playwright");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const extensionRoot = path.resolve(__dirname, "../extensions/amazon-customizer");
-const themeRoot = path.join(repoRoot, "LeatherBag");
+const themeRoot = process.env.LEATHERBAG_THEME_DIR || [
+  path.join(repoRoot, "LeatherBag"),
+  path.resolve(repoRoot, "../all_store/LeatherBag"),
+].find(dir => fs.existsSync(path.join(dir, "assets/hc-product-form.js")));
+if (!themeRoot) throw new Error("Set LEATHERBAG_THEME_DIR to the LeatherBag theme directory.");
 const personalizerSource = fs.readFileSync(path.join(extensionRoot, "assets/etsy-personalizer.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const stickySource = fs.readFileSync(path.join(themeRoot, "assets/hc-sticky-atc.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const productFormSource = fs.readFileSync(path.join(themeRoot, "assets/hc-product-form.js"), "utf8").replace(/<\/script/gi, "<\\/script");

@@ -8,7 +8,7 @@ Thong tin hien tai:
 - App folder du kien: `/var/www/tool_sync_customize`
 - Node app port: `3000`
 - PM2 app name: `amazon-customizer`
-- Public admin URL: `https://160.25.81.57.sslip.io/admin.html`
+- Public runtime health URL: `https://160.25.81.57.sslip.io/`
 - Shopify app proxy URL: `https://160.25.81.57.sslip.io/api/shopify/proxy`
 
 ## SSH vao VPS
@@ -118,7 +118,7 @@ SHOPIFY_CLIENT_SECRET="..."
 SHOPIFY_ACCESS_TOKEN="..."
 SHOPIFY_API_VERSION="2026-04"
 
-CUSTOMIZER_ADMIN_SECRET="..."
+CUSTOMIZER_PREVIEW_SECRET="..."
 CUSTOMIZER_UPLOAD_SECRET="..."
 CUSTOMIZER_CRON_SECRET="..."
 
@@ -174,14 +174,14 @@ sudo tail -f /var/log/nginx/error.log
 Test tu Windows:
 
 ```powershell
-curl.exe -I https://160.25.81.57.sslip.io/admin.html
+curl.exe -I https://160.25.81.57.sslip.io/
 ```
 
 Test tren VPS:
 
 ```bash
-curl -I http://127.0.0.1:3000/admin.html
-curl -I https://160.25.81.57.sslip.io/admin.html
+curl -I http://127.0.0.1:3000/
+curl -I https://160.25.81.57.sslip.io/
 ```
 
 ## SSL/HTTPS
@@ -209,7 +209,7 @@ sudo certbot certificates
 Trong `shopify.app.toml` can tro ve VPS:
 
 ```toml
-application_url = "https://160.25.81.57.sslip.io/admin.html"
+application_url = "https://160.25.81.57.sslip.io/"
 
 [app_proxy]
 url = "https://160.25.81.57.sslip.io/api/shopify/proxy"
@@ -279,21 +279,16 @@ node scripts/cleanup-shopify-files.js --days=30 --apply
 
 ## Flow test sau deploy
 
-1. Mo `https://160.25.81.57.sslip.io/admin.html`.
-2. Nhap Product ID.
-3. Paste raw Amazon JSON.
-4. Bam Convert.
-5. Bam Dry-run Sync.
-6. Bam Sync to Shopify.
-7. Vao product tren Shopify.
-8. Mo customizer.
-9. Upload anh, chinh preview.
-10. Add customized item.
-11. Kiem tra cart preview, phu phi va addon hidden.
+1. Mo `https://160.25.81.57.sslip.io/`.
+2. Kiem tra JSON co `mode` la `storefront-runtime`.
+3. Mo san pham da duoc cau hinh boi dich vu dong bo rieng tren Shopify.
+4. Mo customizer va thu upload anh, nhap chu, chinh preview.
+5. Them vao gio va kiem tra preview, thong tin tuy chinh va phu phi neu co.
+6. Kiem tra preview don hang bang `CUSTOMIZER_PREVIEW_SECRET` voi don thu nghiem.
 
 ## Loi thuong gap
 
-Neu `admin.html` khong vao duoc:
+Neu runtime health URL khong vao duoc:
 
 ```bash
 pm2 status

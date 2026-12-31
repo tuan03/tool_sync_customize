@@ -10,10 +10,7 @@ Gửi header:
 Authorization: Bearer YOUR_CUSTOMIZER_PREVIEW_SECRET
 ```
 
-Secret lấy từ server app:
-
-- `CUSTOMIZER_PREVIEW_SECRET`
-- hoặc fallback `CUSTOMIZER_ADMIN_SECRET`
+Secret lấy từ biến `CUSTOMIZER_PREVIEW_SECRET` trên runtime server. Nếu shop cũ chưa đặt khóa này, API preview tiếp tục dùng `CUSTOMIZER_ADMIN_SECRET` như trước.
 
 ## Endpoint
 

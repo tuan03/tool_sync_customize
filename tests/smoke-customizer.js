@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const SMOKE_BASE_URL = process.env.CUSTOMIZER_SMOKE_URL || "http://localhost:3000";
+const { replayForm } = require("./har-fixture");
 
 const UPLOAD_FIXTURE = path.join(os.tmpdir(), "amazon-customizer-smoke.png");
 if (!fs.existsSync(UPLOAD_FIXTURE)) {
@@ -23,15 +23,9 @@ function loadPlaywright() {
   throw new Error("Playwright is not installed. Run npm install -D playwright or keep the temp debug install available.");
 }
 
-function mainUrl(file) {
-  const har = JSON.parse(fs.readFileSync(file, "utf8"));
-  const entry = har.log.entries.find((item) => item.request.url.includes("/customization/form"));
-  if (!entry) throw new Error(`No customization/form URL found in ${file}`);
-  return entry.request.url;
-}
-
-async function loadCustomizer(page, url) {
-  await page.goto(`${SMOKE_BASE_URL}/`, { waitUntil: "domcontentloaded" });
+async function loadCustomizer(page, file) {
+  const url = await replayForm(page, file);
+  await page.goto("http://localhost/customizer.html", { waitUntil: "domcontentloaded" });
   await page.fill("#custom-url", url);
   await Promise.all([
     page.waitForResponse((response) => response.url().includes("/api/custom-form") && response.request().method() === "POST"),
@@ -91,7 +85,7 @@ function unexpectedConsoleProblems(items) {
       if (response.status() >= 400 && !response.url().includes("favicon.ico")) httpProblems.push(`${response.status()} ${response.url()}`);
     });
 
-    await loadCustomizer(page, mainUrl(file));
+    await loadCustomizer(page, file);
     const status = await page.textContent("#status");
     const warningCount = await page.$$eval("#warnings .warning", (items) => items.length);
     assert(status === "Customizer loaded.", `${file}: customizer did not load`);
@@ -228,7 +222,7 @@ function unexpectedConsoleProblems(items) {
     });
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await loadCustomizer(page, mainUrl(file));
+    await loadCustomizer(page, file);
     const labels = await controlLabels(page);
     assert(labels.length > 0, `${file} mobile: controls did not render`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

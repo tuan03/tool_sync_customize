@@ -1,16 +1,14 @@
 {
   "name": "custom",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Shopify storefront customizer uploads and order previews",
+  "main": "server.js",
   "scripts": {
-    "extract": "node index.js",
-    "crawl": "node index.js",
     "start": "node server.js",
     "token:refresh": "python shopify_codex_tool.py token-client-credentials --save",
     "cleanup": "node scripts/cleanup-shopify-files.js",
     "cleanup:apply": "node scripts/cleanup-shopify-files.js --apply",
-    "test:smoke": "node tests/smoke-customizer.js",
+    "test:smoke": "node tests/smoke-theme-amazon.js && node tests/smoke-customizer.js",
     "test:etsy-smoke": "node tests/smoke-etsy-personalizer.js && node tests/smoke-theme-etsy-personalizer.js",
     "test:unit": "node --test tests/*.test.js",
     "test": "npm run test:unit"

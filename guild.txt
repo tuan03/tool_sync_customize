@@ -21,117 +21,28 @@ SHOPIFY_CLIENT_ID="client-id-cua-app"
 SHOPIFY_CLIENT_SECRET="client-secret-cua-app"
 SHOPIFY_ACCESS_TOKEN="admin-api-access-token"
 SHOPIFY_API_VERSION="2026-04"
-CUSTOMIZER_ADMIN_SECRET="chuoi-bi-mat-dung-cho-trang-sync"
-CUSTOMIZER_CRON_SECRET="chuoi-bi-mat-khac-dung-cho-cleanup"
+CUSTOMIZER_PREVIEW_SECRET="your-preview-secret"
+CUSTOMIZER_CRON_SECRET="your-cron-secret"
 PORT="3000"
 
 Không commit file .env.shopify và không gửi token/secret cho người khác.
 
 
-2A. CẤU HÌNH ACCESS SCOPES CẦN THIẾT
-------------------------------------
+2A. KẾT NỐI SHOPIFY
+--------------------
 
-App cần các Admin API scopes tối thiểu sau:
+Mỗi tiến trình dùng token và thông tin của một shop. Server nhận upload qua
+App Proxy, ghi tệp vào Shopify Files và đọc dòng đơn hàng để hiển thị preview.
+Kiểm tra quyền đọc và ghi Files, đọc Orders và cấu hình App Proxy của app.
 
-read_products
-write_products
-read_files
-write_files
-read_publications
-write_publications
-write_app_proxy
-read_validations
-write_validations
+Khi chuyển từ hệ thống cũ, dùng CUSTOMIZER_PREVIEW_SECRET cho các yêu cầu
+đọc preview theo đơn hàng. Mỗi shop nên dùng một giá trị riêng.
+CUSTOMIZER_CRON_SECRET dành cho tác vụ dọn tệp. Các yêu cầu upload từ
+storefront được xác minh bằng chữ ký App Proxy và SHOPIFY_CLIENT_SECRET.
 
-Ý nghĩa:
+Có thể kiểm tra kết nối bằng lệnh sau.
 
-- read_products, write_products: đọc product, tạo metafield definition, ghi custom.amazon_customizer và tạo/cập nhật sản phẩm phụ phí.
-- read_files, write_files: upload asset Amazon, ảnh khách, preview, manifest và xóa file hết hạn.
-- read_publications, write_publications: publish sản phẩm Customization Add-on lên Online Store để có thể thêm vào cart.
-- write_app_proxy: cấu hình đường dẫn /apps/amazon-customizer/upload.
-- read_validations, write_validations: tạo và quản lý Cart/Checkout Validation Function.
-
-Không xin các scope orders/customers nếu chưa có tính năng thực sự cần dùng. Giữ quyền ở mức tối thiểu.
-
-
-TRƯỜNG HỢP A: APP ĐƯỢC QUẢN LÝ BẰNG SHOPIFY CLI / DEV DASHBOARD
-
-Trong shopify.app.toml phải có:
-
-[access_scopes]
-scopes = "read_products,write_products,read_files,write_files,read_publications,write_publications,write_app_proxy,read_validations,write_validations"
-optional_scopes = []
-use_legacy_install_flow = false
-
-Sau khi sửa scope, chạy:
-
-shopify app deploy --allow-updates
-
-Deploy scope mới chưa đảm bảo installation cũ đã cấp quyền. Nếu CLI hoặc Shopify Admin báo cần cập nhật quyền:
-
-1. Mở link cài đặt/cập nhật app do Shopify CLI cung cấp.
-2. Chọn đúng store.
-3. Bấm Update/Install để chấp nhận scope mới.
-4. Nếu app vẫn dùng token cũ không đủ quyền, cài lại app hoặc lấy token mới rồi cập nhật SHOPIFY_ACCESS_TOKEN.
-
-Kiểm tra app đang liên kết:
-
-shopify app info
-
-Kết quả phải hiển thị đúng App, Client ID và danh sách access scopes ở trên.
-
-
-TRƯỜNG HỢP B: CUSTOM APP ĐƯỢC TẠO TRỰC TIẾP TRONG SHOPIFY ADMIN
-
-Trong Shopify Admin:
-
-1. Vào Settings -> Apps and sales channels.
-2. Chọn Develop apps.
-3. Mở custom app đang sử dụng.
-4. Chọn Configuration.
-5. Trong Admin API integration, bấm Configure/Edit.
-6. Tìm và bật các quyền tương ứng:
-
-- Products: Read and write.
-- Files: Read and write.
-- Publications/Product listings: Read and write.
-- App proxy: Write nếu màn hình cấu hình cung cấp quyền này.
-- Validations: Read and write.
-
-7. Save.
-8. Vào API credentials.
-9. Bấm Install app, Reinstall app hoặc Update app để áp dụng scope mới.
-10. Copy Admin API access token mới vào SHOPIFY_ACCESS_TOKEN trong .env.shopify.
-
-Shopify thường chỉ hiển thị Admin API access token đầy đủ một lần. Lưu token trong secret manager hoặc file .env.shopify, không ghi vào source code.
-
-
-KIỂM TRA TOKEN VÀ SCOPE
-
-Từ thư mục gốc project, chạy:
-
-python SHOPIFY_TOOL\shopify_codex_tool.py --env-file .env.shopify shop-info
-
-Kết quả đúng phải có:
-
-"ok": true
-
-Tiếp tục kiểm tra quyền đọc:
-
-python SHOPIFY_TOOL\shopify_codex_tool.py --env-file .env.shopify products-list --first 5
-python SHOPIFY_TOOL\shopify_codex_tool.py --env-file .env.shopify files-list
-
-Kiểm tra quyền ghi luôn phải thực hiện dry-run trước. Không thêm --apply khi chỉ kiểm tra payload:
-
-python SHOPIFY_TOOL\shopify_codex_tool.py --env-file .env.shopify migration-apply --file migration.json
-
-Nếu API trả ACCESS_DENIED hoặc thông báo thiếu scope:
-
-1. Bổ sung scope trong shopify.app.toml hoặc Shopify Admin.
-2. Deploy/update app.
-3. Chấp nhận lại quyền trên store.
-4. Lấy token mới nếu Shopify đã thay token.
-5. Restart npm start để backend đọc lại .env.shopify.
+python shopify_codex_tool.py --env-file .env.shopify shop-info
 
 
 3. CÀI DEPENDENCY VÀ KIỂM TRA
@@ -158,7 +69,7 @@ npm start
 
 Mở trình duyệt kiểm tra:
 
-http://localhost:3000/admin.html
+http://localhost:3000/
 
 Giữ terminal này chạy trong suốt quá trình test.
 
@@ -182,7 +93,7 @@ Copy URL này. Không đóng terminal cloudflared khi đang test.
 
 Mở shopify.app.toml và thay URL example.com bằng URL cloudflared:
 
-application_url = "https://xxxx.trycloudflare.com/admin.html"
+application_url = "https://xxxx.trycloudflare.com/"
 
 [app_proxy]
 url = "https://xxxx.trycloudflare.com/api/shopify/proxy"
@@ -202,7 +113,6 @@ shopify app deploy --allow-updates
 Lệnh này build và deploy:
 
 - Theme app extension Amazon customizer.
-- Cart/Checkout Validation Function.
 - App proxy và access scopes.
 
 Nếu Shopify yêu cầu cập nhật quyền hoặc cài lại app, mở link CLI cung cấp và chấp nhận quyền.
@@ -224,7 +134,7 @@ Thực hiện:
 3. Chọn Products -> Default product.
 4. Chọn section Product information.
 5. Bấm Add block.
-6. Chọn Apps -> Amazon customizer.
+6. Chọn Apps -> Product personalizer.
 7. Giữ App proxy upload path là:
 
 /apps/amazon-customizer/upload
@@ -250,7 +160,7 @@ Trong Theme Editor của theme Horizon đang live:
 
 Hai thành phần có nhiệm vụ khác nhau:
 
-- Amazon customizer app block: hiển thị nút Customize và modal trên product page.
+- Product personalizer app block: hiển thị nút Customize và modal trên product page.
 - Customizer cart previews app embed: chạy trên toàn storefront và thay thumbnail trong cart/cart drawer bằng _customization_preview.
 
 Nếu không bật app embed, customization vẫn được lưu và thêm vào cart nhưng Horizon tiếp tục hiển thị ảnh variant gốc.
@@ -258,93 +168,20 @@ Nếu không bật app embed, customization vẫn được lưu và thêm vào c
 App embed chỉ thay ảnh trong cart page và cart drawer. Shopify checkout trên gói thường vẫn hiển thị ảnh variant gốc do không cho app thay thumbnail checkout động.
 
 
-9. LẤY RAW JSON TỪ AMAZON
--------------------------
+9. CHUẨN BỊ SẢN PHẨM
+---------------------
 
-Mở đúng trang Amazon customization form có URL chứa:
+Dịch vụ trên server riêng quản lý cấu hình sản phẩm, biến thể và phụ phí.
+App block đọc cấu hình từ Shopify khi khách mở sản phẩm.
 
-/customization/form
+- custom.amazon_customizer dùng cho cấu hình Amazon.
+- custom.product_personalizer dùng cho biểu mẫu Etsy.
 
-Mở Developer Tools -> Console và chạy:
-
-const element = [...document.querySelectorAll('script[type="a-state"]')]
-  .find(item => item.outerHTML.includes('gc:app-config'));
-
-const amazonConfig = JSON.parse(element.textContent);
-copy(JSON.stringify(amazonConfig));
-
-Raw gc:app-config sẽ được copy vào clipboard.
-
-Nếu Amazon hiển thị CAPTCHA hoặc không có element, cần đăng nhập/refresh Amazon hoặc lấy config từ HAR đã capture.
+Khi mở đường dẫn gốc của backend, kiểm tra mode là storefront-runtime.
+Trang tùy chỉnh được mở bằng nút Customize trên trang sản phẩm.
 
 
-10. LẤY SHOPIFY PRODUCT ID
---------------------------
-
-Mở product trong Shopify Admin. URL có dạng:
-
-https://admin.shopify.com/store/ten-store/products/11040796901543
-
-Dãy số cuối URL là Product ID:
-
-11040796901543
-
-Không dùng Product ID của sản phẩm "Customization Add-on". Đây chỉ là sản phẩm phụ phí nội bộ.
-
-
-11. CONVERT VÀ SYNC JSON
-------------------------
-
-Mở trang admin qua URL cloudflared:
-
-https://xxxx.trycloudflare.com/admin.html
-
-Nhập:
-
-- Shopify Product ID: ID sản phẩm thật cần custom.
-- Admin secret: giá trị CUSTOMIZER_ADMIN_SECRET trong .env.shopify.
-- Raw Amazon JSON: JSON gc:app-config vừa copy.
-- Price multiplier: hệ số chuyển phí Amazon sang đơn vị giá bạn muốn lưu trong Shopify.
-
-Ví dụ nếu phí Amazon đã đúng theo USD và không cần quy đổi:
-
-1
-
-Thao tác theo đúng thứ tự:
-
-1. Bấm Convert & Preview.
-2. Kiểm tra ASIN, controls, assets và surcharge.
-3. Đảm bảo normalized JSON nhỏ hơn 131.072 bytes.
-4. Bấm Dry-run Sync.
-5. Kiểm tra đúng tên product và mức giá USD.
-6. Bấm Sync to Shopify và xác nhận.
-
-Sync thật có thể mất vài phút vì app phải upload ảnh, overlay và font sang Shopify Files.
-
-Sync sẽ tạo/cập nhật:
-
-- Product metafield custom.amazon_customizer.
-- Shopify Files dùng cho config.
-- Sản phẩm nội bộ Customization Add-on.
-- Các variant phụ phí USD.
-
-Sản phẩm Customization Add-on là tài nguyên nội bộ do app quản lý:
-
-- App đặt trạng thái product là UNLISTED.
-- App đặt metafield seo.hidden = 1.
-- Product không xuất hiện trong storefront search, predictive search, collections, recommendations, sitemap hoặc Shopify Catalog.
-- Direct URL vẫn có thể mở và các variant vẫn được Cart API sử dụng để thu phụ phí.
-- Không đổi handle, xóa variant, sửa SKU/giá hoặc chuyển trạng thái product này bằng tay; lần Sync tiếp theo sẽ đồng bộ lại theo cấu hình Amazon.
-
-Khi khách Add to cart, app gửi các variant phụ phí dưới dạng nested cart lines với sản phẩm custom là parent. Vì vậy:
-
-- Horizon và Shopify Checkout hiển thị phụ phí thụt vào dưới sản phẩm chính như add-on/lựa chọn, thay vì một sản phẩm độc lập ngang hàng.
-- Khi xóa sản phẩm chính, Shopify tự xóa các dòng phụ phí con.
-- Phụ phí vẫn là merchandise line để Shopify tính tiền chính xác; trên gói thường không thể biến phụ phí thành property thuần mà vẫn cộng giá.
-- Những sản phẩm đã nằm trong cart trước khi phiên bản nested được deploy vẫn giữ cấu trúc cũ; cần xóa và custom/add lại để kiểm tra giao diện mới.
-
-
-12. TEST TRÊN STOREFRONT
+10. TEST TRÊN STOREFRONT
 ------------------------
 
 Nếu store đang password protected, nhập password trước.
@@ -365,10 +202,10 @@ Sau đó:
 4. Test option, text, font, màu, ảnh upload, zoom, rotate và drag.
 5. Bấm Add customized item.
 6. Kiểm tra cart có sản phẩm chính và dòng phụ phí nếu có.
-7. Kiểm tra customization ID, preview URL và manifest URL trong line item/order.
+7. Kiểm tra các thông tin tùy chỉnh và đường dẫn preview nếu có trong dòng đơn hàng.
 
 
-13. KIỂM TRA VÀ DỌN SHOPIFY FILES
+11. KIỂM TRA VÀ DỌN SHOPIFY FILES
 ---------------------------------
 
 Xem trước các customer files quá 30 ngày sẽ bị xóa:
@@ -382,14 +219,13 @@ npm run cleanup:apply
 Lệnh cleanup chỉ nhắm tới file có prefix amzcustom-order-, không xóa asset cấu hình sản phẩm.
 
 
-14. LỖI THƯỜNG GẶP
+12. LỖI THƯỜNG GẶP
 -------------------
 
 A. Không thấy nút Customize
 
 - Kiểm tra đang mở product thật, không phải Customization Add-on.
-- Kiểm tra product đã Sync thành công.
-- Kiểm tra product có metafield custom.amazon_customizer.
+- Kiểm tra sản phẩm có cấu hình hợp lệ trong custom.amazon_customizer hoặc custom.product_personalizer.
 - Kiểm tra app block đã nằm trong đúng product template của theme live.
 - Save Theme Editor và nhấn Ctrl + Shift + R.
 - Kiểm tra đã nhập password storefront.
@@ -401,26 +237,20 @@ B. Không upload được ảnh
 - Kiểm tra app_proxy.url dùng đúng URL cloudflared hiện tại.
 - Deploy lại sau khi đổi URL.
 
-C. Dry-run báo phí thập phân
+C. Không xem được preview đơn hàng
 
-- Nhập Price multiplier rõ ràng.
-- Nhập Price multiplier rõ ràng nếu cần quy đổi trước khi Sync.
-- Kiểm tra lại các mức phụ phí trước khi Sync thật.
+- Kiểm tra CUSTOMIZER_PREVIEW_SECRET và quyền đọc đơn hàng.
+- Kiểm tra thông tin tùy chỉnh đã được lưu trong từng dòng đơn hàng.
+- Xem ví dụ trong PRODUCTION_PREVIEW_API_GUIDE.md.
 
-D. JSON vượt 128KB
-
-- Shopify không cho ghi JSON metafield mới vượt 128KB.
-- Không cắt JSON thủ công vì có thể làm hỏng placements/conditional rules.
-- Cần giảm asset/control không sử dụng hoặc chuyển cấu hình lớn sang backend storage.
-
-E. Đổi URL cloudflared nhưng app vẫn gọi URL cũ
+D. Đổi URL cloudflared nhưng app vẫn gọi URL cũ
 
 - Sửa application_url và app_proxy.url trong shopify.app.toml.
 - Chạy lại shopify app deploy --allow-updates.
 - Reload storefront không dùng cache.
 
 
-15. TRIỂN KHAI PRODUCTION
+13. TRIỂN KHAI PRODUCTION
 -------------------------
 
 Cloudflared quick tunnel chỉ phù hợp để test. Production cần:
